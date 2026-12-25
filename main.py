@@ -1,13 +1,10 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-import asyncio
-import json
 import traceback
 
 from scraper import scrape_all_results
 from cache import get_cache, set_cache
 from database import init_db, get_result_from_db, save_result_to_db
-from exam_updater import refresh, refresh_loop, get_version
 
 app = FastAPI(title="JNTUH Results API")
 
@@ -23,8 +20,6 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup():
     await init_db()
-    await refresh()  # pick up new codes before serving requests
-    app.state.refresher = asyncio.create_task(refresh_loop())
 
 
 # ---------------- ROOT ----------------
@@ -63,9 +58,7 @@ async def get_result(htno: str):
     htno = htno.strip().upper()
 
     # 1️⃣ CACHE
-    version = get_version()
-    cache_key = f"result:{version}:{htno}"
-    cached = get_cache(cache_key)
+    cached = get_cache(htno)
     if cached:
         return {
             "cached": True,
@@ -74,10 +67,9 @@ async def get_result(htno: str):
         }
 
     # 2️⃣ DATABASE
-    saved = await get_result_from_db(htno, version)
-    if saved:
-        db_data = json.loads(saved)
-        set_cache(cache_key, db_data)
+    db_data = await get_result_from_db(htno)
+    if db_data:
+        set_cache(htno, db_data)
         return {
             "cached": True,
             "source": "db",
@@ -109,8 +101,8 @@ async def get_result(htno: str):
         )
 
     # 4️⃣ SAVE
-    await save_result_to_db(htno, version, normalized)
-    set_cache(cache_key, normalized)
+    await save_result_to_db(htno, normalized)
+    set_cache(htno, normalized)
 
     return {
         "cached": False,
